@@ -91,6 +91,10 @@ export default function PdfNumberingPage() {
   const [cropMarks, setCropMarks] = useState<boolean>(true);
   const [previewSheetIdx, setPreviewSheetIdx] = useState<number>(0);
 
+  // 출력기 VDP / 마스터 합성용 번호 전용 투명 PDF 옵션
+  const [numbersOnly, setNumbersOnly] = useState<boolean>(false);
+  const [insertBlankBack, setInsertBlankBack] = useState<boolean>(false);
+
   // 히스토리 (Ctrl+Z 실행 취소 / Ctrl+Y 다시 실행)
   const [history, setHistory] = useState<HistorySnapshot[]>([]);
   const [historyIndex, setHistoryIndex] = useState<number>(-1);
@@ -585,12 +589,21 @@ export default function PdfNumberingPage() {
     try {
       await new Promise((r) => setTimeout(r, 40));
 
-      const srcDoc = await PDFDocument.load(fileBuffer);
       const outputDoc = await PDFDocument.create();
 
-      const srcPage = srcDoc.getPages()[0];
-      const { width: itemPtW, height: itemPtH } = srcPage.getSize();
-      const [embeddedTemplate] = await outputDoc.embedPages([srcPage]);
+      let itemPtW = pageWidthPt;
+      let itemPtH = pageHeightPt;
+      let embeddedTemplate: Awaited<ReturnType<typeof outputDoc.embedPages>>[0] | null = null;
+
+      if (!numbersOnly) {
+        const srcDoc = await PDFDocument.load(fileBuffer);
+        const srcPage = srcDoc.getPages()[0];
+        const size = srcPage.getSize();
+        itemPtW = size.width;
+        itemPtH = size.height;
+        const [tpl] = await outputDoc.embedPages([srcPage]);
+        embeddedTemplate = tpl;
+      }
 
       let embeddedFont = await outputDoc.embedFont(StandardFonts.CourierBold);
       if (fontFamily === "Helvetica") {
@@ -614,7 +627,9 @@ export default function PdfNumberingPage() {
           const formattedText = formatNumber(currentNum);
 
           const page = outputDoc.addPage([itemPtW, itemPtH]);
-          page.drawPage(embeddedTemplate, { x: 0, y: 0, width: itemPtW, height: itemPtH });
+          if (embeddedTemplate) {
+            page.drawPage(embeddedTemplate, { x: 0, y: 0, width: itemPtW, height: itemPtH });
+          }
 
           for (const pos of positions) {
             const finalXMm = pos.xMm + xOffsetMm;
@@ -652,6 +667,10 @@ export default function PdfNumberingPage() {
             });
           }
 
+          if (numbersOnly && insertBlankBack) {
+            outputDoc.addPage([itemPtW, itemPtH]);
+          }
+
           if (i % 50 === 0 || i === numbers.length - 1) {
             setProgress({ current: i + 1, total: numbers.length });
             await new Promise((resolve) => setTimeout(resolve, 0));
@@ -682,12 +701,14 @@ export default function PdfNumberingPage() {
               const slotXPt = offsetPtX + c * itemPtW;
               const slotYPt = sheetPtH - offsetPtY - (r + 1) * itemPtH;
 
-              page.drawPage(embeddedTemplate, {
-                x: slotXPt,
-                y: slotYPt,
-                width: itemPtW,
-                height: itemPtH,
-              });
+              if (embeddedTemplate) {
+                page.drawPage(embeddedTemplate, {
+                  x: slotXPt,
+                  y: slotYPt,
+                  width: itemPtW,
+                  height: itemPtH,
+                });
+              }
 
               if (slotNum <= endNum) {
                 const formattedText = formatNumber(slotNum);
@@ -764,7 +785,12 @@ export default function PdfNumberingPage() {
       const modeSuffix = outputMode === "single"
         ? `_단일_${formatNumber(startNum)}~${formatNumber(endNum)}`
         : `_조판_Cut&Stack_${sheetPaper}_${impositionConfig.rows}행_${impositionConfig.totalSheets}장`;
-      link.download = `${cleanName}${modeSuffix}.pdf`;
+      const vdpSuffix = numbersOnly
+        ? insertBlankBack && outputMode === "single"
+          ? "_번호전용(투명_양면용)"
+          : "_번호전용(투명)"
+        : "";
+      link.download = `${cleanName}${modeSuffix}${vdpSuffix}.pdf`;
       link.click();
     } catch (err) {
       console.error(err);
@@ -1499,6 +1525,45 @@ export default function PdfNumberingPage() {
                   />
                 </div>
               </div>
+
+              {/* 출력기 VDP / 마스터 합성용 번호 전용 출력 옵션 */}
+              <div className="pt-3 border-t border-[#E5E4E0] dark:border-[#333333] space-y-2.5">
+                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={numbersOnly}
+                    onChange={(e) => setNumbersOnly(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-[#222222] dark:accent-[#EAEAEA] cursor-pointer"
+                  />
+                  <div>
+                    <span className="block text-xs font-black text-[#222222] dark:text-[#EAEAEA]">
+                      배경 제외 (번호만 투명 PDF 저장)
+                    </span>
+                    <span className="block text-[10px] font-bold text-[#666666] dark:text-[#A0A0A0] leading-snug mt-0.5">
+                      고용량 리플렛용. 출력기 마스터(FreeForm/오버레이)에 얹을 초경량 번호판만 생성합니다.
+                    </span>
+                  </div>
+                </label>
+
+                {numbersOnly && outputMode === "single" && (
+                  <label className="flex items-start gap-2.5 pl-6 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={insertBlankBack}
+                      onChange={(e) => setInsertBlankBack(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 accent-blue-600 cursor-pointer"
+                    />
+                    <div>
+                      <span className="block text-xs font-bold text-blue-700 dark:text-blue-300">
+                        양면 마스터 맞춤 (빈 뒷면 페이지 삽입)
+                      </span>
+                      <span className="block text-[10px] text-[#666666] dark:text-[#A0A0A0] leading-snug mt-0.5">
+                        원본이 양면(2p)일 때 번호마다 빈 뒷면을 끼워 출력기 앞·뒷면 순서를 맞춥니다.
+                      </span>
+                    </div>
+                  </label>
+                )}
+              </div>
             </div>
           </div>
 
@@ -1518,7 +1583,11 @@ export default function PdfNumberingPage() {
             ) : (
               <>
                 <span className="material-symbols-outlined text-[24px]">download</span>
-                {outputMode === "single"
+                {numbersOnly
+                  ? outputMode === "single"
+                    ? `번호 전용 투명 PDF 생성 (${(insertBlankBack ? totalQuantity * 2 : totalQuantity).toLocaleString()}p)`
+                    : `조판 번호 전용 투명 PDF 생성 (${impositionConfig.totalSheets.toLocaleString()}장)`
+                  : outputMode === "single"
                   ? `일련번호 PDF 생성 (${totalQuantity.toLocaleString()}장)`
                   : `Cut & Stack 조판 PDF 생성 (${impositionConfig.totalSheets.toLocaleString()}장)`}
               </>

@@ -12,9 +12,14 @@ export default function NUpPage() {
 
   const [paperW, setPaperW] = useState<number>(310);
   const [paperH, setPaperH] = useState<number>(225);
+  const [gapX, setGapX] = useState<number>(0);
+  const [gapY, setGapY] = useState<number>(0);
   const [sides, setSides] = useState<1 | 2>(2);
   const [isHeadToHead, setIsHeadToHead] = useState<boolean>(true);
   const [cropMarks, setCropMarks] = useState<boolean>(true);
+
+  const safeGapX = Number.isFinite(gapX) ? Math.max(0, gapX) : 0;
+  const safeGapY = Number.isFinite(gapY) ? Math.max(0, gapY) : 0;
 
   const [previewPageIndex, setPreviewPageIndex] = useState<number>(0);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
@@ -23,12 +28,17 @@ export default function NUpPage() {
   // N-up calculation logic
   const { cols, rows, itemW, itemH, rotated90 } = useMemo(() => {
     if (!pdfW || !pdfH || !paperW || !paperH) return { cols: 0, rows: 0, itemW: 0, itemH: 0, rotated90: false };
-    const opt1Cols = Math.floor(paperW / pdfW);
-    const opt1Rows = Math.floor(paperH / pdfH);
+    const calcCount = (paper: number, item: number, gap: number) => {
+      if (item <= 0 || paper < item) return 0;
+      return Math.floor((paper + gap) / (item + gap));
+    };
+
+    const opt1Cols = calcCount(paperW, pdfW, safeGapX);
+    const opt1Rows = calcCount(paperH, pdfH, safeGapY);
     const opt1Total = opt1Cols * opt1Rows;
 
-    const opt2Cols = Math.floor(paperW / pdfH);
-    const opt2Rows = Math.floor(paperH / pdfW);
+    const opt2Cols = calcCount(paperW, pdfH, safeGapX);
+    const opt2Rows = calcCount(paperH, pdfW, safeGapY);
     const opt2Total = opt2Cols * opt2Rows;
 
     if (opt2Total > opt1Total) {
@@ -36,7 +46,7 @@ export default function NUpPage() {
     } else {
       return { cols: opt1Cols, rows: opt1Rows, itemW: pdfW, itemH: pdfH, rotated90: false };
     }
-  }, [pdfW, pdfH, paperW, paperH]);
+  }, [pdfW, pdfH, paperW, paperH, safeGapX, safeGapY]);
 
   const totalN = cols * rows;
 
@@ -84,9 +94,14 @@ export default function NUpPage() {
     const sheetH = paperH * MM_TO_PT;
     const slotW_pt = itemW * MM_TO_PT; 
     const slotH_pt = itemH * MM_TO_PT;
+    const gapX_pt = safeGapX * MM_TO_PT;
+    const gapY_pt = safeGapY * MM_TO_PT;
+
+    const gridW_pt = cols * slotW_pt + Math.max(0, cols - 1) * gapX_pt;
+    const gridH_pt = rows * slotH_pt + Math.max(0, rows - 1) * gapY_pt;
     
-    const offsetX = (sheetW - (cols * slotW_pt)) / 2; 
-    const offsetY = (sheetH - (rows * slotH_pt)) / 2;
+    const offsetX = (sheetW - gridW_pt) / 2; 
+    const offsetY = (sheetH - gridH_pt) / 2;
     const page = doc.addPage([sheetW, sheetH]);
 
     const rawW_pt = pdfW * MM_TO_PT;
@@ -98,8 +113,8 @@ export default function NUpPage() {
         const mappedC = isBack ? cols - 1 - c : c;
         const isRotated180 = isHeadToHead ? ((mappedC + r) % 2 === 0) : false;
         
-        const x = offsetX + (c * slotW_pt); 
-        const y = sheetH - offsetY - ((r + 1) * slotH_pt);
+        const x = offsetX + c * (slotW_pt + gapX_pt); 
+        const y = sheetH - offsetY - (r + 1) * slotH_pt - r * gapY_pt;
         
         let drawX = x;
         let drawY = y;
@@ -128,21 +143,37 @@ export default function NUpPage() {
     if (cropMarks) {
       const l = 5 * MM_TO_PT; 
       const str = 0.5;
-      const gridLeft = offsetX; const gridRight = offsetX + (cols * slotW_pt);
-      const gridBottom = sheetH - offsetY - (rows * slotH_pt); const gridTop = sheetH - offsetY;
+      const gridLeft = offsetX; const gridRight = offsetX + gridW_pt;
+      const gridBottom = sheetH - offsetY - gridH_pt; const gridTop = sheetH - offsetY;
 
       const drawL = (sx: number, sy: number, ex: number, ey: number) => page.drawLine({ start: { x: sx, y: sy }, end: { x: ex, y: ey }, thickness: str, color: markColor });
 
-      for(let c = 0; c <= cols; c++) {
-        const cx = gridLeft + (c * slotW_pt);
+      const addUnique = (arr: number[], val: number) => {
+        if (!arr.some((v) => Math.abs(v - val) < 0.01)) arr.push(val);
+      };
+
+      const xMarks: number[] = [];
+      for (let c = 0; c < cols; c++) {
+        const slotLeft = offsetX + c * (slotW_pt + gapX_pt);
+        addUnique(xMarks, slotLeft);
+        addUnique(xMarks, slotLeft + slotW_pt);
+      }
+
+      const yMarks: number[] = [];
+      for (let r = 0; r < rows; r++) {
+        const slotBottom = sheetH - offsetY - (r + 1) * slotH_pt - r * gapY_pt;
+        addUnique(yMarks, slotBottom);
+        addUnique(yMarks, slotBottom + slotH_pt);
+      }
+
+      xMarks.forEach((cx) => {
         drawL(cx, gridTop, cx, gridTop + l);
         drawL(cx, gridBottom, cx, gridBottom - l);
-      }
-      for(let r = 0; r <= rows; r++) {
-        const cy = sheetH - offsetY - (r * slotH_pt);
+      });
+      yMarks.forEach((cy) => {
         drawL(gridLeft, cy, gridLeft - l, cy);
         drawL(gridRight, cy, gridRight + l, cy);
-      }
+      });
     }
   };
 
@@ -176,7 +207,7 @@ export default function NUpPage() {
       }
     }, 400); 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fileBuffer, paperW, paperH, sides, isHeadToHead, cropMarks, totalN, previewPageIndex]);
+  }, [fileBuffer, paperW, paperH, safeGapX, safeGapY, sides, isHeadToHead, cropMarks, totalN, previewPageIndex]);
 
   const handleDownload = async () => {
     if (!fileBuffer || !fileName || totalN === 0) return;
@@ -194,7 +225,8 @@ export default function NUpPage() {
       const blob = new Blob([fullPdfBytes as any], { type: 'application/pdf' });
       const link = document.createElement("a");
       link.href = URL.createObjectURL(blob);
-      link.download = `${fileName.replace(/\.[^/.]+$/, "")}_두판걸이_${paperW}x${paperH}.pdf`;
+      const gapSuffix = safeGapX > 0 || safeGapY > 0 ? `_간격${safeGapX}x${safeGapY}` : "";
+      link.download = `${fileName.replace(/\.[^/.]+$/, "")}_두판걸이_${paperW}x${paperH}${gapSuffix}.pdf`;
       link.click();
     } catch (e) {
       alert("다운로드 중 오류가 발생했습니다.");
@@ -260,13 +292,70 @@ export default function NUpPage() {
                 </div>
               </div>
 
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-[#666666] dark:text-[#A0A0A0]">원고 간격 (mm)</label>
+                  <div className="flex items-center gap-1">
+                    {[0, 2, 4, 6].map((v) => {
+                      const isPresetActive = safeGapX === v && safeGapY === v;
+                      return (
+                        <button
+                          key={v}
+                          type="button"
+                          onClick={() => {
+                            setGapX(v);
+                            setGapY(v);
+                          }}
+                          className={`px-1.5 py-0.5 text-[10px] font-bold border transition-colors ${
+                            isPresetActive
+                              ? "bg-[#222222] text-[#F5F4F0] border-[#222222] dark:bg-[#EAEAEA] dark:text-[#121212] dark:border-[#EAEAEA]"
+                              : "bg-[#F5F4F0] text-[#666666] border-[#E5E4E0] hover:border-[#222222] dark:bg-[#121212] dark:text-[#A0A0A0] dark:border-[#333333] dark:hover:border-[#EAEAEA]"
+                          }`}
+                        >
+                          {v}mm
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-[#666666] dark:text-[#A0A0A0] shrink-0">가로</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step={0.5}
+                      value={gapX}
+                      onChange={e => setGapX(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full bg-[#F5F4F0] dark:bg-[#121212] border-2 border-[#E5E4E0] dark:border-[#333333] px-2.5 py-2 text-sm font-bold outline-none focus:border-[#222222] dark:focus:border-[#EAEAEA]"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-[#666666] dark:text-[#A0A0A0] shrink-0">세로</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step={0.5}
+                      value={gapY}
+                      onChange={e => setGapY(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full bg-[#F5F4F0] dark:bg-[#121212] border-2 border-[#E5E4E0] dark:border-[#333333] px-2.5 py-2 text-sm font-bold outline-none focus:border-[#222222] dark:focus:border-[#EAEAEA]"
+                    />
+                  </div>
+                </div>
+              </div>
+
               {pdfW > 0 && (
                 <div className="bg-blue-50 dark:bg-[#1A233A] border-2 border-blue-200 dark:border-blue-800 p-4">
                   <p className="text-xs font-bold text-blue-800 dark:text-blue-300">자동 계산 결과</p>
                   <p className="text-sm font-black text-blue-900 dark:text-blue-100 mt-1">
                     총 {totalN}개 안착 가능 ({cols} x {rows})
                   </p>
-                  {totalN === 0 && <p className="text-xs text-red-600 mt-1">용지가 원고보다 작습니다.</p>}
+                  {(safeGapX > 0 || safeGapY > 0) && (
+                    <p className="text-[11px] font-bold text-blue-700 dark:text-blue-300 mt-1">
+                      간격: 가로 {safeGapX}mm × 세로 {safeGapY}mm
+                    </p>
+                  )}
+                  {totalN === 0 && <p className="text-xs text-red-600 mt-1">용지가 원고 및 간격보다 작습니다.</p>}
                 </div>
               )}
 

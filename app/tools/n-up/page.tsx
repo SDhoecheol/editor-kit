@@ -12,14 +12,21 @@ export default function NUpPage() {
 
   const [paperW, setPaperW] = useState<number>(310);
   const [paperH, setPaperH] = useState<number>(225);
-  const [gapX, setGapX] = useState<number>(0);
-  const [gapY, setGapY] = useState<number>(0);
+  const [spacingMode, setSpacingMode] = useState<"custom" | "equal">("custom");
+  const [gapXInput, setGapXInput] = useState<string>("0");
+  const [gapYInput, setGapYInput] = useState<string>("0");
   const [sides, setSides] = useState<1 | 2>(2);
   const [isHeadToHead, setIsHeadToHead] = useState<boolean>(true);
   const [cropMarks, setCropMarks] = useState<boolean>(true);
 
-  const safeGapX = Number.isFinite(gapX) ? Math.max(0, gapX) : 0;
-  const safeGapY = Number.isFinite(gapY) ? Math.max(0, gapY) : 0;
+  const parseGap = (val: string) => {
+    const n = parseFloat(val);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+  const customGapX = parseGap(gapXInput);
+  const customGapY = parseGap(gapYInput);
+  const calcGapX = spacingMode === "equal" ? 0 : customGapX;
+  const calcGapY = spacingMode === "equal" ? 0 : customGapY;
 
   const [previewPageIndex, setPreviewPageIndex] = useState<number>(0);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
@@ -33,12 +40,12 @@ export default function NUpPage() {
       return Math.floor((paper + gap) / (item + gap));
     };
 
-    const opt1Cols = calcCount(paperW, pdfW, safeGapX);
-    const opt1Rows = calcCount(paperH, pdfH, safeGapY);
+    const opt1Cols = calcCount(paperW, pdfW, calcGapX);
+    const opt1Rows = calcCount(paperH, pdfH, calcGapY);
     const opt1Total = opt1Cols * opt1Rows;
 
-    const opt2Cols = calcCount(paperW, pdfH, safeGapX);
-    const opt2Rows = calcCount(paperH, pdfW, safeGapY);
+    const opt2Cols = calcCount(paperW, pdfH, calcGapX);
+    const opt2Rows = calcCount(paperH, pdfW, calcGapY);
     const opt2Total = opt2Cols * opt2Rows;
 
     if (opt2Total > opt1Total) {
@@ -46,9 +53,35 @@ export default function NUpPage() {
     } else {
       return { cols: opt1Cols, rows: opt1Rows, itemW: pdfW, itemH: pdfH, rotated90: false };
     }
-  }, [pdfW, pdfH, paperW, paperH, safeGapX, safeGapY]);
+  }, [pdfW, pdfH, paperW, paperH, calcGapX, calcGapY]);
 
   const totalN = cols * rows;
+
+  const cellW = cols > 0 ? paperW / cols : 0;
+  const cellH = rows > 0 ? paperH / rows : 0;
+
+  const appliedGapX =
+    spacingMode === "equal"
+      ? cols > 1
+        ? Math.max(0, cellW - itemW)
+        : 0
+      : customGapX;
+
+  const appliedGapY =
+    spacingMode === "equal"
+      ? rows > 1
+        ? Math.max(0, cellH - itemH)
+        : 0
+      : customGapY;
+
+  const outerMarginX =
+    cols > 0
+      ? Math.max(0, (paperW - (cols * itemW + Math.max(0, cols - 1) * appliedGapX)) / 2)
+      : 0;
+  const outerMarginY =
+    rows > 0
+      ? Math.max(0, (paperH - (rows * itemH + Math.max(0, rows - 1) * appliedGapY)) / 2)
+      : 0;
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -94,8 +127,8 @@ export default function NUpPage() {
     const sheetH = paperH * MM_TO_PT;
     const slotW_pt = itemW * MM_TO_PT; 
     const slotH_pt = itemH * MM_TO_PT;
-    const gapX_pt = safeGapX * MM_TO_PT;
-    const gapY_pt = safeGapY * MM_TO_PT;
+    const gapX_pt = appliedGapX * MM_TO_PT;
+    const gapY_pt = appliedGapY * MM_TO_PT;
 
     const gridW_pt = cols * slotW_pt + Math.max(0, cols - 1) * gapX_pt;
     const gridH_pt = rows * slotH_pt + Math.max(0, rows - 1) * gapY_pt;
@@ -207,7 +240,7 @@ export default function NUpPage() {
       }
     }, 400); 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fileBuffer, paperW, paperH, safeGapX, safeGapY, sides, isHeadToHead, cropMarks, totalN, previewPageIndex]);
+  }, [fileBuffer, paperW, paperH, spacingMode, appliedGapX, appliedGapY, sides, isHeadToHead, cropMarks, totalN, previewPageIndex]);
 
   const handleDownload = async () => {
     if (!fileBuffer || !fileName || totalN === 0) return;
@@ -225,7 +258,12 @@ export default function NUpPage() {
       const blob = new Blob([fullPdfBytes as any], { type: 'application/pdf' });
       const link = document.createElement("a");
       link.href = URL.createObjectURL(blob);
-      const gapSuffix = safeGapX > 0 || safeGapY > 0 ? `_간격${safeGapX}x${safeGapY}` : "";
+      const gapSuffix =
+        spacingMode === "equal"
+          ? "_등분중앙"
+          : customGapX > 0 || customGapY > 0
+          ? `_간격${customGapX}x${customGapY}`
+          : "";
       link.download = `${fileName.replace(/\.[^/.]+$/, "")}_두판걸이_${paperW}x${paperH}${gapSuffix}.pdf`;
       link.click();
     } catch (e) {
@@ -293,55 +331,76 @@ export default function NUpPage() {
               </div>
 
               <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-bold text-[#666666] dark:text-[#A0A0A0]">원고 간격 (mm)</label>
-                  <div className="flex items-center gap-1">
-                    {[0, 2, 4, 6].map((v) => {
-                      const isPresetActive = safeGapX === v && safeGapY === v;
-                      return (
-                        <button
-                          key={v}
-                          type="button"
-                          onClick={() => {
-                            setGapX(v);
-                            setGapY(v);
-                          }}
-                          className={`px-1.5 py-0.5 text-[10px] font-bold border transition-colors ${
-                            isPresetActive
-                              ? "bg-[#222222] text-[#F5F4F0] border-[#222222] dark:bg-[#EAEAEA] dark:text-[#121212] dark:border-[#EAEAEA]"
-                              : "bg-[#F5F4F0] text-[#666666] border-[#E5E4E0] hover:border-[#222222] dark:bg-[#121212] dark:text-[#A0A0A0] dark:border-[#333333] dark:hover:border-[#EAEAEA]"
-                          }`}
-                        >
-                          {v}mm
-                        </button>
-                      );
-                    })}
-                  </div>
+                <label className="text-xs font-bold text-[#666666] dark:text-[#A0A0A0]">배치 간격 방식</label>
+                <div className="grid grid-cols-2 gap-0 border-2 border-[#222222] dark:border-[#444444]">
+                  <button
+                    type="button"
+                    onClick={() => setSpacingMode("custom")}
+                    className={`py-2.5 flex items-center justify-center transition-all border-r-2 border-[#222222] dark:border-[#444444] font-bold text-xs ${
+                      spacingMode === "custom"
+                        ? "bg-[#222222] text-[#F5F4F0] dark:bg-[#EAEAEA] dark:text-[#121212]"
+                        : "bg-white dark:bg-[#1E1E1E] text-[#666666] dark:text-[#A0A0A0] hover:bg-[#F5F4F0] dark:hover:bg-[#2A2A2A]"
+                    }`}
+                  >
+                    커스텀 간격
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSpacingMode("equal")}
+                    className={`py-2.5 flex items-center justify-center transition-all font-bold text-xs ${
+                      spacingMode === "equal"
+                        ? "bg-[#222222] text-[#F5F4F0] dark:bg-[#EAEAEA] dark:text-[#121212]"
+                        : "bg-white dark:bg-[#1E1E1E] text-[#666666] dark:text-[#A0A0A0] hover:bg-[#F5F4F0] dark:hover:bg-[#2A2A2A]"
+                    }`}
+                  >
+                    등분 중앙 배치
+                  </button>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-bold text-[#666666] dark:text-[#A0A0A0] shrink-0">가로</span>
-                    <input
-                      type="number"
-                      min={0}
-                      step={0.5}
-                      value={gapX}
-                      onChange={e => setGapX(Math.max(0, Number(e.target.value) || 0))}
-                      className="w-full bg-[#F5F4F0] dark:bg-[#121212] border-2 border-[#E5E4E0] dark:border-[#333333] px-2.5 py-2 text-sm font-bold outline-none focus:border-[#222222] dark:focus:border-[#EAEAEA]"
-                    />
+
+                {spacingMode === "custom" ? (
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-[#666666] dark:text-[#A0A0A0] shrink-0">가로</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        placeholder="0"
+                        value={gapXInput}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === "" || Number(val) >= 0) setGapXInput(val);
+                        }}
+                        onBlur={() => {
+                          if (gapXInput.trim() === "") setGapXInput("0");
+                        }}
+                        className="w-full bg-[#F5F4F0] dark:bg-[#121212] border-2 border-[#E5E4E0] dark:border-[#333333] px-2.5 py-2 text-sm font-bold outline-none focus:border-[#222222] dark:focus:border-[#EAEAEA]"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-[#666666] dark:text-[#A0A0A0] shrink-0">세로</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        placeholder="0"
+                        value={gapYInput}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === "" || Number(val) >= 0) setGapYInput(val);
+                        }}
+                        onBlur={() => {
+                          if (gapYInput.trim() === "") setGapYInput("0");
+                        }}
+                        className="w-full bg-[#F5F4F0] dark:bg-[#121212] border-2 border-[#E5E4E0] dark:border-[#333333] px-2.5 py-2 text-sm font-bold outline-none focus:border-[#222222] dark:focus:border-[#EAEAEA]"
+                      />
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-bold text-[#666666] dark:text-[#A0A0A0] shrink-0">세로</span>
-                    <input
-                      type="number"
-                      min={0}
-                      step={0.5}
-                      value={gapY}
-                      onChange={e => setGapY(Math.max(0, Number(e.target.value) || 0))}
-                      className="w-full bg-[#F5F4F0] dark:bg-[#121212] border-2 border-[#E5E4E0] dark:border-[#333333] px-2.5 py-2 text-sm font-bold outline-none focus:border-[#222222] dark:focus:border-[#EAEAEA]"
-                    />
-                  </div>
-                </div>
+                ) : (
+                  <p className="text-[11px] font-bold text-[#666666] dark:text-[#A0A0A0] bg-[#F5F4F0] dark:bg-[#121212] border-2 border-[#E5E4E0] dark:border-[#333333] p-2.5 leading-snug">
+                    용지를 안착 수만큼 균등 분할해 각 구역의 정중앙에 원고를 배치합니다.
+                  </p>
+                )}
               </div>
 
               {pdfW > 0 && (
@@ -350,9 +409,18 @@ export default function NUpPage() {
                   <p className="text-sm font-black text-blue-900 dark:text-blue-100 mt-1">
                     총 {totalN}개 안착 가능 ({cols} x {rows})
                   </p>
-                  {(safeGapX > 0 || safeGapY > 0) && (
+                  {totalN > 0 && spacingMode === "equal" && (
+                    <div className="text-[11px] font-bold text-blue-700 dark:text-blue-300 mt-1.5 space-y-0.5">
+                      <p>분할 구역: {Number(cellW.toFixed(1))} × {Number(cellH.toFixed(1))}mm</p>
+                      <p>
+                        자동 간격: 가로 {Number(appliedGapX.toFixed(1))}mm × 세로 {Number(appliedGapY.toFixed(1))}mm
+                        {" "}(외곽 여백 {Number(outerMarginX.toFixed(1))} / {Number(outerMarginY.toFixed(1))}mm)
+                      </p>
+                    </div>
+                  )}
+                  {totalN > 0 && spacingMode === "custom" && (customGapX > 0 || customGapY > 0) && (
                     <p className="text-[11px] font-bold text-blue-700 dark:text-blue-300 mt-1">
-                      간격: 가로 {safeGapX}mm × 세로 {safeGapY}mm
+                      커스텀 간격: 가로 {customGapX}mm × 세로 {customGapY}mm
                     </p>
                   )}
                   {totalN === 0 && <p className="text-xs text-red-600 mt-1">용지가 원고 및 간격보다 작습니다.</p>}
